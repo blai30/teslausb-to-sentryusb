@@ -94,3 +94,46 @@ EOT
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
+
+@test "size_value pins sizes in kilobytes and keeps 0 as 0" {
+  [ "$(size_value 104857600)" = "104857600K" ]
+  [ "$(size_value 0)" = "0" ]
+}
+
+@test "map_conf renames the hostname and pins image sizes" {
+  conf=$(mktemp)
+  cat > "$conf" <<'EOF'
+export ARCHIVE_SYSTEM=none
+export TESLAUSB_HOSTNAME=teslausb-car
+export CAM_SIZE=40%
+export camsize=30G
+# export MUSIC_SIZE=4G
+export SSID='home'
+EOF
+  run map_conf "$conf" 104857600 31457280 0 102400
+  rm -f "$conf"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"export ARCHIVE_SYSTEM=none"* ]]
+  [[ "$output" == *"export SENTRYUSB_HOSTNAME=teslausb-car"* ]]
+  [[ "$output" != *"TESLAUSB_HOSTNAME"* ]]
+  [[ "$output" != *"CAM_SIZE=40%"* ]]
+  [[ "$output" != *"camsize"* ]]
+  [[ "$output" == *"export SSID='home'"* ]]
+  [[ "$output" == *"export CAM_SIZE=104857600K"* ]]
+  [[ "$output" == *"export MUSIC_SIZE=31457280K"* ]]
+  [[ "$output" == *"export LIGHTSHOW_SIZE=0"* ]]
+  [[ "$output" == *"export BOOMBOX_SIZE=102400K"* ]]
+}
+
+@test "board_support classifies Raspberry Pi models" {
+  [ "$(board_support 'Raspberry Pi 4 Model B Rev 1.4')" = supported ]
+  [ "$(board_support 'Raspberry Pi 5 Model B Rev 1.0')" = supported ]
+  [ "$(board_support 'Raspberry Pi Zero 2 W Rev 1.0')" = slow ]
+  [ "$(board_support 'Raspberry Pi 3 Model A Plus Rev 1.0')" = slow ]
+  [ "$(board_support 'Raspberry Pi 3 Model B Plus Rev 1.3')" = unsupported ]
+  [ "$(board_support 'Raspberry Pi 3 Model B Rev 1.2')" = unsupported ]
+  [ "$(board_support 'Raspberry Pi 2 Model B Rev 1.1')" = unsupported ]
+  [ "$(board_support 'Raspberry Pi Zero W Rev 1.1')" = unsupported ]
+  [ "$(board_support 'Raspberry Pi Model B Plus Rev 1.2')" = unsupported ]
+  [ "$(board_support 'Radxa ROCK 4C+')" = unknown ]
+}

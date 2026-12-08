@@ -43,3 +43,39 @@ local_sizes() {
       }' \
     | LC_ALL=C sort
 }
+
+# Usage: size_value KB. Prints a size Sentry USB parses exactly.
+size_value() {
+  if [ "$1" -eq 0 ]; then
+    echo 0
+  else
+    echo "${1}K"
+  fi
+}
+
+# Usage: map_conf CONF CAM_KB MUSIC_KB LIGHTSHOW_KB BOOMBOX_KB
+# Prints a sentryusb.conf: teslausb keys carried over, the hostname key renamed,
+# and the image sizes pinned to the real images (Sentry USB recreates any image whose size doesn't match).
+map_conf() {
+  awk '
+    /^[[:space:]]*export[[:space:]]+(CAM_SIZE|MUSIC_SIZE|LIGHTSHOW_SIZE|BOOMBOX_SIZE|camsize|musicsize|lightshowsize|boomboxsize)=/ { next }
+    /^[[:space:]]*export[[:space:]]+TESLAUSB_HOSTNAME=/ { sub(/TESLAUSB_HOSTNAME=/, "SENTRYUSB_HOSTNAME=") }
+    { print }
+  ' "$1"
+  printf '\n# Image sizes pinned to the real teslausb images by teslausb-to-sentryusb.\n'
+  printf 'export CAM_SIZE=%s\n' "$(size_value "$2")"
+  printf 'export MUSIC_SIZE=%s\n' "$(size_value "$3")"
+  printf 'export LIGHTSHOW_SIZE=%s\n' "$(size_value "$4")"
+  printf 'export BOOMBOX_SIZE=%s\n' "$(size_value "$5")"
+}
+
+# Usage: board_support MODEL, where MODEL is /proc/device-tree/model.
+# Boards without USB gadget support or without a Sentry USB build are unsupported.
+board_support() {
+  case $1 in
+    *"Pi 4 Model"*|*"Pi 5 Model"*) echo supported ;;
+    *"Zero 2 W"*|*"Pi 3 Model A Plus"*) echo slow ;;
+    *"Pi 3 Model B"*|*"Pi 2 Model"*|*"Pi Model "*|*"Pi Zero"*) echo unsupported ;;
+    *) echo unknown ;;
+  esac
+}
