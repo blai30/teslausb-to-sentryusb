@@ -18,6 +18,7 @@ setup() {
   pack_calls=$BATS_TEST_TMPDIR/pack-calls
   : > "$pack_calls"
   wrong_size_path=""
+  fail_path=""
 
   cat > "$BATS_TEST_TMPDIR/manifest.tsv" <<EOT
 RecentClips/2026-05-24_15-26-15-front.mp4${tab}10${tab}snap-000001
@@ -44,18 +45,24 @@ stub_pi_root() {
 
 # Reads snap-N/mnt/TeslaCam/<path> lines and tars fake files of the manifest's sizes.
 fake_pack() {
-  local root line path size
+  local root line path size failed=0
   echo call >> "$pack_calls"
   root=$(mktemp -d "$BATS_TEST_TMPDIR/pack.XXXXXX")
   while IFS= read -r line; do
     path=${line#snap-*/mnt/TeslaCam/}
     size=$(awk -F'\t' -v path="$path" '$1 == path { print $2 }' "$BATS_TEST_TMPDIR/manifest.tsv")
+    if [ "$path" = "$fail_path" ]; then
+      failed=1
+    fi
     if [ "$path" = "$wrong_size_path" ]; then
       size=$((size + 1))
     fi
     mkdir -p "$root/$(dirname "$path")"
     head -c "$size" /dev/zero > "$root/$path"
   done
+  if [ "$failed" -eq 1 ]; then
+    return 1
+  fi
   tar -cf - -C "$root" .
 }
 
@@ -112,7 +119,57 @@ fake_media() {
   wrong_size_path=SavedClips/2026-05-25_10-00-00/event.json
   run cmd_backup "$dest"
   [ "$status" -eq 1 ]
-  [[ $output == *"doesn't match the manifest"* ]]
+  [[ $output == *"Rerun backup"* ]]
   [ ! -e "$dest/state/backup-verified" ]
   [ -s "$dest/state/mismatch.txt" ]
+}
+
+@test "a failed chunk isn't recorded and a rerun finishes it" {
+  fail_path=SentryClips/2026-05-26_01-00-00/2026-05-26_00-59-00-back.mp4
+  run cmd_backup "$dest"
+  [ "$status" -ne 0 ]
+  [ ! -e "$dest/state/backup-verified" ]
+  ! grep -qxF "SentryClips/2026-05-26_01-00-00 2026-05-26" "$dest/state/done.txt"
+  fail_path=""
+  run cmd_backup "$dest"
+  [ "$status" -eq 0 ]
+  [ -f "$dest/state/backup-verified" ]
+}
+
+@test "a mismatched chunk is forgotten and only it is copied again" {
+  wrong_size_path=SavedClips/2026-05-25_10-00-00/event.json
+  run cmd_backup "$dest"
+  [ "$status" -eq 1 ]
+  [[ $output == *"Rerun backup"* ]]
+  ! grep -qxF "SavedClips/2026-05-25_10-00-00 2026-05-25" "$dest/state/done.txt"
+  grep -qxF "SentryClips/2026-05-26_01-00-00 2026-05-26" "$dest/state/done.txt"
+  wrong_size_path=""
+  : > "$pack_calls"
+  run cmd_backup "$dest"
+  [ "$status" -eq 0 ]
+  [ "$(wc -l < "$pack_calls")" -eq 1 ]
+  [ -f "$dest/state/backup-verified" ]
+}
+
+@test "a clip added since the last run is copied by a rerun" {
+  cmd_backup "$dest"
+  printf 'RecentClips/2026-05-24_15-28-15-front.mp4	15	snap-000004
+' >> "$BATS_TEST_TMPDIR/manifest.tsv"
+  run cmd_backup "$dest"
+  [ "$status" -eq 1 ]
+  [[ $output == *"Rerun backup"* ]]
+  [ ! -e "$dest/state/backup-verified" ]
+  run cmd_backup "$dest"
+  [ "$status" -eq 0 ]
+  [ "$(wc -c < "$dest/footage/RecentClips/2026-05-24_15-28-15-front.mp4")" -eq 15 ]
+  [ -f "$dest/state/backup-verified" ]
+}
+
+@test "an extra local file outside the manifest doesn't block verification" {
+  cmd_backup "$dest"
+  echo old > "$dest/footage/RecentClips/pruned.mp4"
+  run cmd_backup "$dest"
+  [ "$status" -eq 0 ]
+  [[ $output == *"1 local files aren't in the current manifest"* ]]
+  [ -f "$dest/state/backup-verified" ]
 }
