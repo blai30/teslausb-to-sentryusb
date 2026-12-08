@@ -137,3 +137,68 @@ EOF
   [ "$(board_support 'Raspberry Pi Model B Plus Rev 1.2')" = unsupported ]
   [ "$(board_support 'Radxa ROCK 4C+')" = unknown ]
 }
+
+@test "recent_last_minutes picks every camera of the newest timestamps" {
+  manifest=$(mktemp)
+  for stamp in 2026-11-21_11-20-37 2026-11-21_11-21-38 2026-11-21_11-22-38; do
+    for camera in front back left_repeater; do
+      printf 'RecentClips/%s-%s.mp4\t1\tsnap-000001\n' "$stamp" "$camera" >> "$manifest"
+    done
+  done
+  printf 'RecentClips/-README_en.txt\t1\tsnap-000001\n' >> "$manifest"
+  printf 'SavedClips/2026-11-21_11-30-00/2026-11-21_11-29-00-front.mp4\t1\tsnap-000001\n' >> "$manifest"
+  run recent_last_minutes "$manifest" 2
+  rm -f "$manifest"
+  [ "${#lines[@]}" -eq 6 ]
+  [[ "$output" != *"11-20-37"* ]]
+  [[ "$output" == *"RecentClips/2026-11-21_11-22-38-left_repeater.mp4"* ]]
+  [[ "$output" != *"SavedClips"* ]]
+}
+
+@test "recent_last_minutes prints nothing without RecentClips" {
+  manifest=$(mktemp)
+  printf 'SavedClips/e/a-front.mp4\t1\tsnap-000001\n' > "$manifest"
+  run recent_last_minutes "$manifest" 60
+  rm -f "$manifest"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "event_paths lists Saved and Sentry clips only" {
+  manifest=$(mktemp)
+  printf 'RecentClips/a-front.mp4\t1\tsnap-000001\nSavedClips/e/event.json\t2\tsnap-000001\nSentryClips/f/b-back.mp4\t3\tsnap-000002\n' > "$manifest"
+  run event_paths "$manifest"
+  rm -f "$manifest"
+  [ "${#lines[@]}" -eq 2 ]
+  [ "${lines[0]}" = "SavedClips/e/event.json" ]
+  [ "${lines[1]}" = "SentryClips/f/b-back.mp4" ]
+}
+
+@test "image_mib adds slack, headroom and the partition offset" {
+  [ "$(image_mib 0 0)" = "257" ]
+  [ "$(image_mib 1048576000 8)" = "1258" ]
+}
+
+@test "assign_slots numbers snapshots after the base" {
+  run assign_slots 219 <<'EOF'
+snap-000013
+snap-000014
+EOF
+  tab=$(printf '\t')
+  [ "${lines[0]}" = "snap-000013${tab}220" ]
+  [ "${lines[1]}" = "snap-000014${tab}221" ]
+}
+
+@test "clip_key collapses RecentClips date folders and keeps events" {
+  run clip_key <<'EOF'
+RecentClips/2026-05-24/2026-05-24_15-26-15-front.mp4
+RecentClips/2026-05-24_15-26-15-back.mp4
+SavedClips/2025-11-02_11-40-55/2025-11-02_11-29-43-back.mp4
+SavedClips/2025-11-02_11-40-55/event.json
+RecentClips/-README_en.txt
+EOF
+  [ "${#lines[@]}" -eq 3 ]
+  [ "${lines[0]}" = "RecentClips/2026-05-24_15-26-15-front.mp4" ]
+  [ "${lines[1]}" = "RecentClips/2026-05-24_15-26-15-back.mp4" ]
+  [ "${lines[2]}" = "SavedClips/2025-11-02_11-40-55/2025-11-02_11-29-43-back.mp4" ]
+}

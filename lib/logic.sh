@@ -79,3 +79,47 @@ board_support() {
     *) echo unknown ;;
   esac
 }
+
+# Usage: recent_last_minutes MANIFEST MINUTES
+# Prints the RecentClips paths (every camera) of the newest MINUTES one-minute clips.
+recent_last_minutes() {
+  local keyed stamps
+  keyed=$(awk -F'\t' '$1 ~ /^RecentClips\/.*\.mp4$/ {
+    stamp = $1
+    sub(/^RecentClips\//, "", stamp)
+    sub(/-[a-z_]+\.mp4$/, "", stamp)
+    print stamp "\t" $1
+  }' "$1")
+  [ -n "$keyed" ] || return 0
+  stamps=$(printf '%s\n' "$keyed" | cut -f1 | LC_ALL=C sort -u | tail -n "$2")
+  awk -F'\t' 'NR == FNR { want[$0] = 1; next } $1 in want { print $2 }' \
+    <(printf '%s\n' "$stamps") <(printf '%s\n' "$keyed")
+}
+
+# Usage: event_paths MANIFEST. Prints every SavedClips and SentryClips path.
+event_paths() {
+  awk -F'\t' '$1 ~ /^(SavedClips|SentryClips)\// { print $1 }' "$1"
+}
+
+# Usage: image_mib BYTES FILES. Size in MiB for a sparse snapshot image holding the files.
+image_mib() {
+  echo $(( ($1 + $2 * 131072) / 1048576 + 256 + 1 ))
+}
+
+# Usage: assign_slots BASE < snapshot names. Prints "snap<TAB>slot" with slots after BASE.
+assign_slots() {
+  awk -v base="$1" '{ printf "%s\t%d\n", $0, base + NR }'
+}
+
+# stdin: clip paths relative to TeslaCam. stdout: keys that match /mutable/TeslaCam links,
+# where Sentry USB groups RecentClips into date folders.
+clip_key() {
+  awk '/^(RecentClips|SavedClips|SentryClips)\/.*\.mp4$/ {
+    if ($0 ~ /^RecentClips\//) {
+      count = split($0, part, "/")
+      print "RecentClips/" part[count]
+    } else {
+      print
+    }
+  }'
+}
