@@ -23,15 +23,15 @@ setup() {
   }
 }
 
-@test "prepare writes a pinned sentryusb.conf and releases root before shutdown" {
-  run cmd_prepare
-  [ "$status" -eq 0 ]
+@test "prepare writes a pinned sentryusb.conf and leaves the sudo rule to the Pi" {
+  ROOT_INSTALLED=1
+  cmd_prepare
   grep -q '^export CAM_SIZE=1048576K$' sentryusb.conf
   grep -q '^export MUSIC_SIZE=2097152K$' sentryusb.conf
   grep -q '^export BOOMBOX_SIZE=0$' sentryusb.conf
   [ "$(grep -c '^export CAM_SIZE=' sentryusb.conf)" -eq 1 ]
-  [ "$(head -n 1 release.log)" = released ]
-  [ "$(tail -n 1 release.log)" = shutdown ]
+  [ "$(cat release.log)" = shutdown ]
+  [ "$ROOT_INSTALLED" = 0 ]
   [ -z "$(ls sentryusb.conf.* 2> /dev/null)" ]
   ls -l sentryusb.conf >&3
 }
@@ -69,15 +69,16 @@ setup() {
   [ ! -e sentryusb.conf ]
 }
 
-@test "prepare warns when the shutdown command fails" {
+@test "prepare warns and keeps the sudo rule when the shutdown command fails" {
   pi_root() {
     case $1 in
       report.sh) printf '%s\n' "$REPORT" ;;
       prepare.sh) [ "$2" = conf ] && return 0; return 255 ;;
     esac
   }
-  run cmd_prepare
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"couldn't confirm the shutdown started"* ]]
-  [[ "$output" != *"Wait for the green LED"* ]]
+  ROOT_INSTALLED=1
+  cmd_prepare 2> warning.log
+  [ "$ROOT_INSTALLED" = 1 ]
+  grep -q "couldn't confirm the shutdown started" warning.log
+  ! grep -q "Wait for the green LED" warning.log
 }

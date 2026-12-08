@@ -16,6 +16,8 @@ case ${1:?conf or shutdown} in
       pkill -f archiveloop || true
     fi
     sync
+    # Removed here because the local side can't remove it once the Pi is off.
+    bash "$(dirname "$0")/sudoers.sh" remove || log "warning: couldn't remove /etc/sudoers.d/zz-teslausb-migrate"
     systemctl poweroff --no-block
     ;;
 esac

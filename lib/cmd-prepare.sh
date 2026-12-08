@@ -34,9 +34,10 @@ cmd_prepare() {
   mv -f "$tmp_out" "$out"
   log "Wrote $out (it has your Wi-Fi and archive passwords, don't share it)."
   grep -E '^export (CAM|MUSIC|LIGHTSHOW|BOOMBOX)_SIZE=' "$out" >&2
-  # Drop the sudo rule now so its removal can't race the poweroff.
-  release_root
   if pi_root prepare.sh shutdown; then
+    # The Pi removes the sudo rule itself before powering off.
+    # shellcheck disable=SC2034 # read by release_root in common.sh
+    ROOT_INSTALLED=0
     log "Shutting down $HOST. Wait for the green LED to stop blinking before unplugging it."
   else
     log "warning: couldn't confirm the shutdown started, check $HOST before unplugging it"
