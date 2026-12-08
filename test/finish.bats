@@ -17,5 +17,5 @@ setup() {
   pi_root() { return 1; }
   run cmd_finish
   [ "$status" -ne 0 ]
-  [[ $output == *"some clips aren't linked"* ]]
+  [[ $output == *"finish failed or found unlinked clips"* ]]
 }

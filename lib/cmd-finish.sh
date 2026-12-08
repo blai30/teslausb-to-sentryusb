@@ -5,6 +5,6 @@ cmd_finish() {
   if pi_root finish.sh; then
     log "Migration finished. Every clip in every snapshot has a working link."
   else
-    die "some clips aren't linked, see the counts above"
+    die "finish failed or found unlinked clips, see the output above"
   fi
 }
