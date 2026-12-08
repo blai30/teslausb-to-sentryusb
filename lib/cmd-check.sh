@@ -4,11 +4,6 @@ cmd_check() {
   local dir=$1 report manifest model board dev layout clips clip_bytes encrypted media_bytes name bytes conf_size free_bytes ntp archive
   connect teslausb
   report=$(pi_root report.sh)
-  manifest=$(mktemp)
-  at_exit "rm -f $manifest"
-  log "Reading snapshot TOCs..."
-  pi_root manifest.sh > "$manifest"
-
   model=$(report_value model "$report")
   board=$(board_support "$model")
   if [ "$board" = unsupported ]; then
@@ -20,6 +15,11 @@ cmd_check() {
     /dev/mmcblk*) layout=sd ;;
     *) layout=external ;;
   esac
+
+  manifest=$(mktemp)
+  at_exit "rm -f $manifest"
+  log "Reading snapshot TOCs..."
+  pi_root manifest.sh > "$manifest"
   clips=$(filter_clips < "$manifest" | wc -l | tr -d ' ')
   clip_bytes=$(filter_clips < "$manifest" | awk -F'\t' '{ total += $2 } END { printf "%d", total }')
   encrypted=$(grep -c '^EncryptedClips/' "$manifest" || true)

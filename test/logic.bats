@@ -179,16 +179,6 @@ EOF
   [ "$(image_mib 1048576000 8)" = "1258" ]
 }
 
-@test "assign_slots numbers snapshots after the base" {
-  run assign_slots 219 <<'EOF'
-snap-000013
-snap-000014
-EOF
-  tab=$(printf '\t')
-  [ "${lines[0]}" = "snap-000013${tab}220" ]
-  [ "${lines[1]}" = "snap-000014${tab}221" ]
-}
-
 @test "clip_key collapses RecentClips date folders and keeps events" {
   run clip_key <<'EOF'
 RecentClips/2026-05-24/2026-05-24_15-26-15-front.mp4

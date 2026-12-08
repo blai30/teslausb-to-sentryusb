@@ -19,6 +19,13 @@ release_loop() {
   losetup -d "$1" 2> /dev/null || true
 }
 
+# Takes Sentry USB's snapshots-dir lock (an flock on the directory) on fd 9.
+lock_snapshots() {
+  mkdir -p "$snapshots"
+  exec 9< "$snapshots"
+  flock -w 60 9 || die "Sentry USB is holding the snapshots lock, try again"
+}
+
 snap_name() {
   printf 'snap-%06d' "$1"
 }
@@ -40,6 +47,7 @@ case ${1:?step} in
   snap-begin)
     dir=$snapshots/$(snap_name "$2")
     unmount_image "$stage"
+    lock_snapshots
     # Never look up /tmp/snapshots/<snap> here: Sentry USB's autofs map releases a snapshot whose image is missing.
     # Status 75 means the slot isn't ours to reuse. A committed snapshot is never deleted by a rerun, so if a commit succeeded but the local done record didn't, the next slot gets a duplicate.
     if [ -e "$dir" ] && { [ ! -e "$dir/.teslausb-migrate" ] || [ -e "$dir/snap.bin.toc" ]; }; then
@@ -51,6 +59,8 @@ case ${1:?step} in
     # The marker stays, so snapshots we made remain identifiable.
     touch "$dir/.teslausb-migrate"
     truncate -s "${3}M" "$dir/snap.bin"
+    # Sentry USB appends past a slot that has an image. The lock can go.
+    exec 9<&-
     echo 'start=2048, type=7' | sfdisk -q "$dir/snap.bin"
     loop=$(losetup -P --show -f "$dir/snap.bin")
     trap 'release_loop "$loop"' EXIT
@@ -82,6 +92,7 @@ case ${1:?step} in
     losetup -d "${loop%p1}"
     trap - EXIT
     ln -sfn "/tmp/snapshots/$name" "$dir/mnt"
+    lock_snapshots
     # Owe the links before the commit, like Sentry USB, so it links the snapshot on its own.
     : > "$dir/snap.bin.relink_pending"
     # The TOC goes last. Sentry USB only treats a snapshot with a TOC as committed.
@@ -96,7 +107,7 @@ case ${1:?step} in
     tar -xf - -C "$stage/TeslaCam" --skip-old-files --no-same-owner --no-same-permissions
     ;;
   end)
-    unmount_image "$stage"
+    unmount_image "$stage" || log "warning: couldn't unmount $stage"
     # Detach loop devices left behind by a failed run.
     { losetup -l -n -O NAME,BACK-FILE || true; } | while read -r name backing; do
       case $backing in

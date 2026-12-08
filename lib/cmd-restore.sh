@@ -73,7 +73,7 @@ cmd_restore() {
       log "$(printf 'snap-%06d' "$slot") belongs to Sentry USB, trying $(printf 'snap-%06d' $((slot + 1)))"
       slot=$((slot + 1))
     done
-    cut -f1 "$list" | COPYFILE_DISABLE=1 tar -cf - -C "$dir/footage" -T - | pi_root restore.sh snap-fill
+    cut -f1 "$list" | COPYFILE_DISABLE=1 tar -cf - --no-xattrs -C "$dir/footage" -T - | pi_root restore.sh snap-fill
     pi_root restore.sh snap-commit "$slot" < "$list"
     echo "$snap" >> "$done_file"
     log "Rebuilt $snap as $(printf 'snap-%06d' "$slot"): $files clips in $((SECONDS - start))s"
@@ -83,14 +83,14 @@ cmd_restore() {
     if [ ! -d "$dir/media/$name" ] || grep -qxF "media $name" "$done_file"; then
       continue
     fi
-    COPYFILE_DISABLE=1 tar -cf - -C "$dir/media/$name" . | pi_root media.sh unpack "$name"
+    COPYFILE_DISABLE=1 tar -cf - --no-xattrs -C "$dir/media/$name" . | pi_root media.sh unpack "$name"
     echo "media $name" >> "$done_file"
     log "Restored ${name}_disk.bin contents"
   done
 
   if ! grep -qxF "cam" "$done_file"; then
     log "Copying $(wc -l < "$car_list" | tr -d ' ') event and recent clips into the cam disk for the car..."
-    COPYFILE_DISABLE=1 tar -cf - -C "$dir/footage" -T "$car_list" | pi_root restore.sh cam-fill "$car_bytes"
+    COPYFILE_DISABLE=1 tar -cf - --no-xattrs -C "$dir/footage" -T "$car_list" | pi_root restore.sh cam-fill "$car_bytes"
     echo "cam" >> "$done_file"
   fi
   log "Restore complete. Run ./migrate finish $HOST next."

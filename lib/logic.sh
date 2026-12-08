@@ -106,11 +106,6 @@ image_mib() {
   echo $(( ($1 + $2 * 131072) / 1048576 + 256 + 1 ))
 }
 
-# Usage: assign_slots BASE < snapshot names. Prints "snap<TAB>slot" with slots after BASE.
-assign_slots() {
-  awk -v base="$1" '{ printf "%s\t%d\n", $0, base + NR }'
-}
-
 # stdin: clip paths relative to TeslaCam. stdout: keys that match /mutable/TeslaCam links,
 # where Sentry USB groups RecentClips into date folders.
 clip_key() {
