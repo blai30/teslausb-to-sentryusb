@@ -162,13 +162,13 @@ expected_list() {
 
 @test "a begun but unfinished snapshot reuses its recorded slot" {
   cmd_restore "$dir"
-  rm "$dir/state/restore-done.txt"
+  grep -vxF snap-000007 "$dir/state/restore-done.txt" > "$BATS_TEST_TMPDIR/done"
+  cp "$BATS_TEST_TMPDIR/done" "$dir/state/restore-done.txt"
   pi_highest=500
   : > "$calls"
   cmd_restore "$dir"
-  grep -q '^restore.sh snap-begin 220 ' "$calls"
+  [ "$(grep -c '^restore.sh snap-begin' "$calls")" -eq 1 ]
   grep -q '^restore.sh snap-begin 221 ' "$calls"
-  [ "$(grep -c '^restore.sh snap-begin 50' "$calls" || true)" -eq 0 ]
 }
 
 @test "a never begun snapshot gets a slot after the current highest" {

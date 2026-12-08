@@ -74,6 +74,19 @@ fake_media() {
   tar -cf - -C "$root" .
 }
 
+# Runs cmd_backup in a separate bash with errexit on, like migrate itself. bats runs functions with errexit ignored.
+run_backup_strict() {
+  export BATS_TEST_TMPDIR pack_calls wrong_size_path fail_path
+  export -f stub_pi_root fake_pack fake_media
+  run bash -c 'set -euo pipefail
+    . "$1/lib/common.sh"
+    . "$1/lib/logic.sh"
+    . "$1/lib/cmd-backup.sh"
+    connect() { :; }
+    pi_root() { stub_pi_root "$@"; }
+    cmd_backup "$2"' _ "$BATS_TEST_DIRNAME/.." "$dest"
+}
+
 @test "a full backup copies every clip and verifies it" {
   run cmd_backup "$dest"
   [ "$status" -eq 0 ]
@@ -117,7 +130,7 @@ fake_media() {
 
 @test "a size mismatch fails and leaves no backup-verified" {
   wrong_size_path=SavedClips/2026-05-25_10-00-00/event.json
-  run cmd_backup "$dest"
+  run_backup_strict
   [ "$status" -eq 1 ]
   [[ $output == *"Rerun backup"* ]]
   [ ! -e "$dest/state/backup-verified" ]
@@ -125,23 +138,26 @@ fake_media() {
 }
 
 @test "a failed chunk isn't recorded and a rerun finishes it" {
-  fail_path=SentryClips/2026-05-26_01-00-00/2026-05-26_00-59-00-back.mp4
-  run cmd_backup "$dest"
+  # The first chunk fails, so nothing after its copy may run.
+  fail_path=RecentClips/2026-05-24_15-26-15-front.mp4
+  run_backup_strict
   [ "$status" -ne 0 ]
+  [ "$(wc -l < "$pack_calls")" -eq 1 ]
+  [ ! -s "$dest/state/done.txt" ]
+  [ ! -e "$dest/state/mismatch.txt" ]
   [ ! -e "$dest/state/backup-verified" ]
-  ! grep -qxF "SentryClips/2026-05-26_01-00-00 2026-05-26" "$dest/state/done.txt"
   fail_path=""
-  run cmd_backup "$dest"
+  run_backup_strict
   [ "$status" -eq 0 ]
   [ -f "$dest/state/backup-verified" ]
 }
 
 @test "a mismatched chunk is forgotten and only it is copied again" {
   wrong_size_path=SavedClips/2026-05-25_10-00-00/event.json
-  run cmd_backup "$dest"
+  run_backup_strict
   [ "$status" -eq 1 ]
   [[ $output == *"Rerun backup"* ]]
-  ! grep -qxF "SavedClips/2026-05-25_10-00-00 2026-05-25" "$dest/state/done.txt"
+  [ "$(grep -cxF "SavedClips/2026-05-25_10-00-00 2026-05-25" "$dest/state/done.txt" || true)" -eq 0 ]
   grep -qxF "SentryClips/2026-05-26_01-00-00 2026-05-26" "$dest/state/done.txt"
   wrong_size_path=""
   : > "$pack_calls"
@@ -155,7 +171,7 @@ fake_media() {
   cmd_backup "$dest"
   printf 'RecentClips/2026-05-24_15-28-15-front.mp4	15	snap-000004
 ' >> "$BATS_TEST_TMPDIR/manifest.tsv"
-  run cmd_backup "$dest"
+  run_backup_strict
   [ "$status" -eq 1 ]
   [[ $output == *"Rerun backup"* ]]
   [ ! -e "$dest/state/backup-verified" ]
