@@ -28,4 +28,10 @@ migrate="$BATS_TEST_DIRNAME/../migrate"
 @test "-i without a value fails" {
   run bash "$migrate" check pi@example -i
   [ "$status" -ne 0 ]
+  [[ "$output" == *"-i needs a key file"* ]]
+}
+
+@test "unknown option exits 2" {
+  run bash "$migrate" check pi@example -x
+  [ "$status" -eq 2 ]
 }

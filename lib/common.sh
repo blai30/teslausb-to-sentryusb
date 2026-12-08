@@ -67,8 +67,9 @@ ensure_root() {
     return
   fi
   log "sudo on $HOST asks for a password. Enter it once to add a temporary passwordless sudo rule."
-  pi_tty "sudo bash $REMOTE_DIR/sudoers.sh install" || die "could not set up sudo on $HOST"
+  # Set before the install so a dropped session still gets cleaned up.
   ROOT_INSTALLED=1
+  pi_tty "sudo bash $REMOTE_DIR/sudoers.sh install" || die "could not set up sudo on $HOST"
   pi sudo -n true || die "passwordless sudo still isn't working on $HOST"
 }
 
@@ -90,7 +91,8 @@ connect() {
   if [ "$want" = teslausb ] && [ "$role" = sentryusb ]; then
     die "$HOST is already running Sentry USB. Run this command against the teslausb Pi."
   fi
+  # A no-op until ensure_root installs the sudo rule.
+  at_exit release_root
   push_remote
   ensure_root
-  at_exit release_root
 }

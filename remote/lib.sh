@@ -47,8 +47,10 @@ mount_image() {
   if [[ $options == ro* ]]; then
     flags=(-r)
   fi
-  loop=$(losetup -P --show -f "${flags[@]}" "$image")
   mkdir -p "$dir"
+  loop=$(losetup -P --show -f "${flags[@]}" "$image")
+  # The p1 node can appear late.
+  udevadm settle || true
   if ! mount -o "$options" "${loop}p1" "$dir"; then
     losetup -d "$loop"
     return 1
