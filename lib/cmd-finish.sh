@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# migrate finish: relink every snapshot on the Sentry USB Pi and verify the links.
+# migrate finish: get every snapshot linked on the Sentry USB Pi and verify the links.
 cmd_finish() {
   connect sentryusb
   if pi_root finish.sh; then

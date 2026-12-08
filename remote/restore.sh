@@ -81,6 +81,8 @@ case ${1:?step} in
     losetup -d "${loop%p1}"
     trap - EXIT
     ln -sfn "/tmp/snapshots/$name" "$dir/mnt"
+    # Owe the links before the commit, like Sentry USB, so it links the snapshot on its own.
+    : > "$dir/snap.bin.relink_pending"
     # The TOC goes last. Sentry USB only treats a snapshot with a TOC as committed.
     mv "$dir/snap.bin.toc_" "$dir/snap.bin.toc"
     ;;
