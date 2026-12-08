@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Migrates a Raspberry Pi from teslausb to Sentry USB. See README.md.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib/common.sh
+. "$ROOT/lib/common.sh"
+# shellcheck source=lib/logic.sh
+. "$ROOT/lib/logic.sh"
+# shellcheck source=lib/cmd-check.sh
+. "$ROOT/lib/cmd-check.sh"
+# shellcheck source=lib/cmd-prepare.sh
+. "$ROOT/lib/cmd-prepare.sh"
+# shellcheck source=lib/cmd-backup.sh
+. "$ROOT/lib/cmd-backup.sh"
+# shellcheck source=lib/cmd-restore.sh
+. "$ROOT/lib/cmd-restore.sh"
+# shellcheck source=lib/cmd-finish.sh
+. "$ROOT/lib/cmd-finish.sh"
+
+usage() {
+  cat << 'USAGE'
+Usage: migrate [-i KEY] [-o SSH_OPTION]... COMMAND USER@HOST [DIR]
+
+Commands:
+  check USER@HOST [DIR]    Report on the teslausb Pi and print the migration steps
+  prepare USER@HOST        Write sentryusb.conf and shut the teslausb Pi down
+  backup USER@HOST DIR     SD-only: copy all footage and media to DIR
+  restore USER@HOST DIR    SD-only: rebuild snapshots and media on the Sentry USB Pi
+  finish USER@HOST         Relink all snapshots on the Sentry USB Pi and verify the links
+
+Options:
+  -i KEY          ssh identity file
+  -o SSH_OPTION   extra ssh option, can repeat (e.g. -o Port=2222)
+USAGE
+}
+
+positional=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    -i)
+      [ $# -ge 2 ] || die "-i needs a key file"
+      SSH_ARGS+=(-i "$2")
+      shift 2
+      ;;
+    -o)
+      [ $# -ge 2 ] || die "-o needs an ssh option"
+      SSH_ARGS+=(-o "$2")
+      shift 2
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    -*)
+      usage >&2
+      exit 2
+      ;;
+    *)
+      positional+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if [ ${#positional[@]} -lt 2 ]; then
+  usage >&2
+  exit 2
+fi
+command=${positional[0]}
+HOST=${positional[1]}
+dir=${positional[2]:-}
+
+trap run_exit_hooks EXIT
+case $command in
+  check) cmd_check "$dir" ;;
+  prepare) cmd_prepare ;;
+  backup | restore)
+    [ -n "$dir" ] || die "$command needs a DIR"
+    "cmd_$command" "$dir"
+    ;;
+  finish) cmd_finish ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac
