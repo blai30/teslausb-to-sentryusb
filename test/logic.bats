@@ -32,6 +32,21 @@ EOT
   [ "$output" = "RecentClips/a-front.mp4${tab}6${tab}snap-000001" ]
 }
 
+@test "build_manifest handles several paths across snapshots" {
+  run build_manifest <<EOT
+snap-000003${tab}50${tab}TeslaCam/SentryClips/e/b-back.mp4
+snap-000001${tab}100${tab}TeslaCam/RecentClips/a-front.mp4
+snap-000002${tab}70${tab}TeslaCam/SentryClips/e/b-back.mp4
+snap-000002${tab}100${tab}TeslaCam/RecentClips/a-front.mp4
+snap-000001${tab}9${tab}TeslaCam/SavedClips/f/c-left_repeater.mp4
+EOT
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 3 ]
+  [ "${lines[0]}" = "RecentClips/a-front.mp4${tab}100${tab}snap-000002" ]
+  [ "${lines[1]}" = "SavedClips/f/c-left_repeater.mp4${tab}9${tab}snap-000001" ]
+  [ "${lines[2]}" = "SentryClips/e/b-back.mp4${tab}70${tab}snap-000002" ]
+}
+
 @test "build_manifest prints nothing for empty input" {
   run build_manifest < /dev/null
   [ "$status" -eq 0 ]
