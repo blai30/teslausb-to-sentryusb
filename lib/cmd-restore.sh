@@ -7,7 +7,7 @@ restore_end_hook() {
 
 cmd_restore() {
   local dir=$1 state=$1/state manifest=$1/state/manifest.tsv slots=$1/state/restore-slots.tsv done_file=$1/state/restore-done.txt
-  local report highest free_kb need_kb media_kb snap slot list bytes files start name car_list car_bytes attempt status mib
+  local report highest free_kb total_kb reserve_kb short_kb need_kb media_kb snap slot list bytes files start name car_list car_bytes attempt status mib
   [ -f "$state/backup-verified" ] || die "$dir has no verified backup, run backup first"
   connect sentryusb
   # Registered before start so a half-finished start still restarts archiving.
@@ -15,8 +15,10 @@ cmd_restore() {
   report=$(pi_root restore.sh start)
   highest=$(report_value highest "$report")
   free_kb=$(report_value free_kb "$report")
+  total_kb=$(report_value total_kb "$report")
   case $highest in '' | *[!0-9]*) die "the Pi reported an invalid highest snapshot number: '$highest'" ;; esac
   case $free_kb in '' | *[!0-9]*) die "the Pi reported an invalid free space value: '$free_kb'" ;; esac
+  case $total_kb in '' | *[!0-9]*) die "the Pi reported an invalid drive size: '$total_kb'" ;; esac
   touch "$done_file" "$slots"
 
   car_list=$state/car-clips.txt
@@ -34,8 +36,11 @@ cmd_restore() {
       need_kb=$((need_kb + media_kb))
     fi
   done
-  if [ "$need_kb" -ge "$free_kb" ]; then
-    die "the Sentry USB drive has $((free_kb / 1048576)) GB free, the rest of the restore needs about $((need_kb / 1048576)) GB"
+  # Sentry USB deletes the oldest snapshots until 10 GiB plus 1/33 of the drive is free.
+  reserve_kb=$((10485760 + total_kb / 33))
+  short_kb=$((need_kb + reserve_kb - free_kb))
+  if [ "$short_kb" -ge 0 ]; then
+    die "the Sentry USB drive has $((free_kb / 1048576)) GB free, the rest of the restore needs about $((need_kb / 1048576)) GB plus the $((reserve_kb / 1048576)) GB Sentry USB keeps free, $((short_kb / 1048576 + 1)) GB short"
   fi
 
   cut -f3 "$manifest" | LC_ALL=C sort -u > "$state/restore-snaps.txt"

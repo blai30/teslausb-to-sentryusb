@@ -19,6 +19,7 @@ setup() {
   : > "$calls"
   pi_highest=219
   pi_free_kb=999999999
+  pi_total_kb=999999999
   refused_slot=""
   make_backup
 }
@@ -46,7 +47,7 @@ stub_pi_root() {
   local script=$1 step=${2:-}
   echo "$*" >> "$calls"
   case "$script $step" in
-    "restore.sh start") printf 'highest=%s\nfree_kb=%s\n' "$pi_highest" "$pi_free_kb" ;;
+    "restore.sh start") printf 'highest=%s\nfree_kb=%s\ntotal_kb=%s\n' "$pi_highest" "$pi_free_kb" "$pi_total_kb" ;;
     "restore.sh snap-begin")
       if [ "$3" = "$refused_slot" ]; then
         return 75
@@ -126,6 +127,20 @@ expected_list() {
   [ "$(grep -c '^restore.sh snap-begin' "$calls" || true)" -eq 0 ]
 }
 
+@test "free space inside Sentry USB's reserve doesn't count" {
+  # 330 GiB drive: Sentry USB keeps 10 GiB plus 10 GiB free. The restore itself needs about 1 GiB.
+  pi_total_kb=$((330 * 1048576))
+  pi_free_kb=$((20 * 1048576))
+  run cmd_restore "$dir"
+  [ "$status" -eq 1 ]
+  [[ $output == *"plus the 20 GB Sentry USB keeps free, 2 GB short"* ]]
+  [ "$(grep -c '^restore.sh snap-begin' "$calls" || true)" -eq 0 ]
+  pi_free_kb=$((22 * 1048576))
+  : > "$calls"
+  cmd_restore "$dir"
+  grep -q '^restore.sh snap-begin 220 ' "$calls"
+}
+
 @test "a rerun checks free space too" {
   cmd_restore "$dir"
   grep -vxF snap-000007 "$dir/state/restore-done.txt" > "$BATS_TEST_TMPDIR/done"
@@ -186,7 +201,7 @@ connect() { :; }
 pi_root() {
   echo "$*" >> "$calls"
   case "$1 $2" in
-    "restore.sh start") printf 'highest=1\nfree_kb=999999999\n' ;;
+    "restore.sh start") printf 'highest=1\nfree_kb=999999999\ntotal_kb=999999999\n' ;;
     "restore.sh snap-begin")
       if [ "$3" = "$refused_slot" ]; then
         return 75

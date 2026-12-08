@@ -1,6 +1,6 @@
 #!/bin/bash
 # Steps of migrate restore on the Sentry USB Pi.
-#   start                 stop archiving, disconnect USB, print highest= and free_kb=
+#   start                 stop archiving, disconnect USB, print highest=, free_kb= and total_kb=
 #   snap-begin SLOT MIB   create snap-SLOT's image and mount it for filling
 #   snap-fill             tar from stdin into the mounted snapshot
 #   snap-commit SLOT      stdin "path<TAB>size" list: verify, fsck, write the TOC
@@ -35,6 +35,7 @@ case ${1:?step} in
     highest=$(find "$snapshots" -mindepth 1 -maxdepth 1 -name 'snap-*' -printf '%f\n' 2> /dev/null | sed -n 's/^snap-\([0-9][0-9]*\)$/\1/p' | sort -n | tail -1 || true)
     echo "highest=$((10#${highest:-0}))"
     echo "free_kb=$(df -k --output=avail /backingfiles | tail -1 | tr -d ' ')"
+    echo "total_kb=$(df -k --output=size /backingfiles | tail -1 | tr -d ' ')"
     ;;
   snap-begin)
     dir=$snapshots/$(snap_name "$2")
