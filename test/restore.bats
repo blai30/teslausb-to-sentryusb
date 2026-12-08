@@ -19,6 +19,7 @@ setup() {
   : > "$calls"
   pi_highest=219
   pi_free_kb=999999999
+  refused_slot=""
   make_backup
 }
 
@@ -46,9 +47,17 @@ stub_pi_root() {
   echo "$*" >> "$calls"
   case "$script $step" in
     "restore.sh start") printf 'highest=%s\nfree_kb=%s\n' "$pi_highest" "$pi_free_kb" ;;
+    "restore.sh snap-begin")
+      if [ "$3" = "$refused_slot" ]; then
+        return 3
+      fi
+      ;;
+    "restore.sh snap-fill")
+      tar -tf - | LC_ALL=C sort > "$BATS_TEST_TMPDIR/fill-$(grep -c '^restore.sh snap-fill' "$calls")"
+      ;;
     "restore.sh snap-commit") cat > "$BATS_TEST_TMPDIR/commit-$3" ;;
     "restore.sh cam-fill") tar -tf - | LC_ALL=C sort > "$BATS_TEST_TMPDIR/cam-list"; echo "$3" > "$BATS_TEST_TMPDIR/cam-bytes" ;;
-    "restore.sh snap-fill" | "media.sh unpack") cat > /dev/null ;;
+    "media.sh unpack") cat > /dev/null ;;
   esac
 }
 
@@ -76,6 +85,7 @@ expected_list() {
   [ "$(printf 'snap-000003\t220\nsnap-000007\t221\n')" = "$(cat "$dir/state/restore-slots.tsv")" ]
   [ "$(expected_list snap-000003)" = "$(cat "$BATS_TEST_TMPDIR/commit-220")" ]
   [ "$(expected_list snap-000007)" = "$(cat "$BATS_TEST_TMPDIR/commit-221")" ]
+  [ "$(expected_list snap-000003 | cut -f1)" = "$(cat "$BATS_TEST_TMPDIR/fill-1")" ]
   grep -q '^media.sh unpack music' "$calls"
   grep -qxF "media music" "$dir/state/restore-done.txt"
   # 2 events plus the newest 60 RecentClips minutes (40 from snap-000007, 20 from snap-000003).
@@ -116,7 +126,26 @@ expected_list() {
   [ "$(grep -c '^restore.sh snap-begin' "$calls" || true)" -eq 0 ]
 }
 
-@test "saved slots are reused even if the highest snapshot changed" {
+@test "a rerun checks free space too" {
+  cmd_restore "$dir"
+  grep -vxF snap-000007 "$dir/state/restore-done.txt" > "$BATS_TEST_TMPDIR/done"
+  cp "$BATS_TEST_TMPDIR/done" "$dir/state/restore-done.txt"
+  pi_free_kb=1000
+  : > "$calls"
+  run cmd_restore "$dir"
+  [ "$status" -eq 1 ]
+  [[ $output == *"needs about"* ]]
+  [ "$(grep -c '^restore.sh snap-begin' "$calls" || true)" -eq 0 ]
+}
+
+@test "an invalid report from the Pi dies" {
+  pi_free_kb=lots
+  run cmd_restore "$dir"
+  [ "$status" -eq 1 ]
+  [[ $output == *"invalid free space"* ]]
+}
+
+@test "a begun but unfinished snapshot reuses its recorded slot" {
   cmd_restore "$dir"
   rm "$dir/state/restore-done.txt"
   pi_highest=500
@@ -125,6 +154,30 @@ expected_list() {
   grep -q '^restore.sh snap-begin 220 ' "$calls"
   grep -q '^restore.sh snap-begin 221 ' "$calls"
   [ "$(grep -c '^restore.sh snap-begin 50' "$calls" || true)" -eq 0 ]
+}
+
+@test "a never begun snapshot gets a slot after the current highest" {
+  printf 'snap-000003	220
+' > "$dir/state/restore-slots.tsv"
+  pi_highest=300
+  cmd_restore "$dir"
+  grep -q '^restore.sh snap-begin 220 ' "$calls"
+  grep -q '^restore.sh snap-begin 301 ' "$calls"
+  [ "$(printf 'snap-000003	220
+snap-000007	301
+')" = "$(cat "$dir/state/restore-slots.tsv")" ]
+}
+
+@test "a slot that belongs to Sentry USB moves the snapshot to the next one" {
+  refused_slot=220
+  cmd_restore "$dir"
+  grep -q '^restore.sh snap-begin 220 ' "$calls"
+  grep -q '^restore.sh snap-begin 221 ' "$calls"
+  grep -q '^restore.sh snap-begin 222 ' "$calls"
+  [ "$(printf 'snap-000003	221
+snap-000007	222
+')" = "$(cat "$dir/state/restore-slots.tsv")" ]
+  [ -s "$BATS_TEST_TMPDIR/commit-221" ]
 }
 
 @test "the end step still runs when a snapshot fails" {
@@ -139,6 +192,14 @@ pi_root() {
   echo "$*" >> "$calls"
   case "$1 $2" in
     "restore.sh start") printf 'highest=1\nfree_kb=999999999\n' ;;
+    "restore.sh snap-begin")
+      if [ "$3" = "$refused_slot" ]; then
+        return 3
+      fi
+      ;;
+    "restore.sh snap-fill")
+      tar -tf - | LC_ALL=C sort > "$BATS_TEST_TMPDIR/fill-$(grep -c '^restore.sh snap-fill' "$calls")"
+      ;;
     "restore.sh snap-commit") return 1 ;;
     "restore.sh snap-fill") cat > /dev/null ;;
   esac

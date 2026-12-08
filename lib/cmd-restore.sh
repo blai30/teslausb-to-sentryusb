@@ -1,58 +1,93 @@
 # shellcheck shell=bash
 # migrate restore: rebuild the teslausb snapshots, media, and car-visible clips on the Sentry USB Pi. Resumable.
+# Restarts archiving on the Pi. Registered as an exit hook, so it only warns on failure.
+restore_end_hook() {
+  pi_root restore.sh end || log "warning: couldn't restart archiving on $HOST, rerun restore or reboot the Pi"
+}
+
 cmd_restore() {
-  local dir=$1 state=$1/state manifest=$1/state/manifest.tsv report highest free_kb need_kb media_kb snap slot list bytes files start name car_list car_bytes
+  local dir=$1 state=$1/state manifest=$1/state/manifest.tsv slots=$1/state/restore-slots.tsv done_file=$1/state/restore-done.txt
+  local report highest free_kb need_kb media_kb snap slot list bytes files start name car_list car_bytes attempt status mib
   [ -f "$state/backup-verified" ] || die "$dir has no verified backup, run backup first"
   connect sentryusb
   # Registered before start so a half-finished start still restarts archiving.
-  at_exit "pi_root restore.sh end"
+  at_exit restore_end_hook
   report=$(pi_root restore.sh start)
   highest=$(report_value highest "$report")
   free_kb=$(report_value free_kb "$report")
+  case $highest in '' | *[!0-9]*) die "the Pi reported an invalid highest snapshot number: '$highest'" ;; esac
+  case $free_kb in '' | *[!0-9]*) die "the Pi reported an invalid free space value: '$free_kb'" ;; esac
+  touch "$done_file" "$slots"
 
-  media_kb=$(du -sk "$dir/media" | cut -f1)
-  need_kb=$(awk -F'\t' '{ total += $2 + 131072 } END { printf "%d", total / 1024 }' "$manifest")
-  need_kb=$((need_kb + media_kb))
-  if [ ! -f "$state/restore-done.txt" ] && [ "$need_kb" -ge "$free_kb" ]; then
-    die "the Sentry USB drive has $((free_kb / 1048576)) GB free, the backup needs about $((need_kb / 1048576)) GB"
+  car_list=$state/car-clips.txt
+  car_bytes=0
+  if ! grep -qxF "cam" "$done_file"; then
+    { event_paths "$manifest"; recent_last_minutes "$manifest" 60; } > "$car_list"
+    car_bytes=$(awk -F'	' 'FILENAME == ARGV[1] { want[$0] = 1; next } $1 in want { total += $2 } END { printf "%d", total }' "$car_list" "$manifest")
   fi
-  touch "$state/restore-done.txt"
 
-  if [ ! -s "$state/restore-slots.tsv" ]; then
-    cut -f3 "$manifest" | LC_ALL=C sort -u | assign_slots "$highest" > "$state/restore-slots.tsv"
+  # Only the work that's left counts: unfinished snapshots, media, and the car clips, plus a 1 GiB margin.
+  need_kb=$(awk -F'	' -v extra="$car_bytes" 'FILENAME == ARGV[1] { finished[$0] = 1; next } !($3 in finished) { total += $2 + 131072 } END { printf "%d", (total + extra) / 1024 + 1048576 }' "$done_file" "$manifest")
+  for name in music lightshow boombox; do
+    if [ -d "$dir/media/$name" ] && ! grep -qxF "media $name" "$done_file"; then
+      media_kb=$(du -sk "$dir/media/$name" | cut -f1)
+      need_kb=$((need_kb + media_kb))
+    fi
+  done
+  if [ "$need_kb" -ge "$free_kb" ]; then
+    die "the Sentry USB drive has $((free_kb / 1048576)) GB free, the rest of the restore needs about $((need_kb / 1048576)) GB"
   fi
+
+  cut -f3 "$manifest" | LC_ALL=C sort -u > "$state/restore-snaps.txt"
   list=$state/restore-list.tsv
-  while IFS=$'\t' read -r snap slot <&3; do
-    if grep -qxF "$snap" "$state/restore-done.txt"; then
+  while IFS= read -r snap <&3; do
+    if grep -qxF "$snap" "$done_file"; then
       continue
     fi
     start=$SECONDS
-    awk -F'\t' -v snap="$snap" '$3 == snap { print $1 "\t" $2 }' "$manifest" | LC_ALL=C sort > "$list"
-    bytes=$(awk -F'\t' '{ total += $2 } END { printf "%d", total }' "$list")
+    awk -F'	' -v snap="$snap" '$3 == snap { print $1 "	" $2 }' "$manifest" | LC_ALL=C sort > "$list"
+    bytes=$(awk -F'	' '{ total += $2 } END { printf "%d", total }' "$list")
     files=$(wc -l < "$list" | tr -d ' ')
-    pi_root restore.sh snap-begin "$slot" "$(image_mib "$bytes" "$files")" < /dev/null
-    cut -f1 "$list" | tar -cf - -C "$dir/footage" -T - | pi_root restore.sh snap-fill
+    mib=$(image_mib "$bytes" "$files")
+    slot=$(awk -F'	' -v snap="$snap" '$1 == snap { print $2 }' "$slots")
+    if [ -z "$slot" ]; then
+      # Sentry USB numbers its snapshots after the highest one, so go past both it and our own.
+      slot=$(awk -F'	' -v base="$highest" '$2 > base { base = $2 } END { print base + 1 }' "$slots")
+    fi
+    attempt=0
+    while true; do
+      # Record the slot before snap-begin so a rerun after a crash reuses it.
+      { awk -F'	' -v snap="$snap" '$1 != snap' "$slots"; printf '%s	%d
+' "$snap" "$slot"; } > "$slots.tmp"
+      mv "$slots.tmp" "$slots"
+      status=0
+      pi_root restore.sh snap-begin "$slot" "$mib" < /dev/null || status=$?
+      [ "$status" -ne 0 ] || break
+      [ "$status" -eq 3 ] || die "snap-begin failed for $snap with status $status"
+      attempt=$((attempt + 1))
+      [ "$attempt" -le 5 ] || die "couldn't find a free snapshot slot for $snap after 5 tries"
+      log "$(printf 'snap-%06d' "$slot") belongs to Sentry USB, trying $(printf 'snap-%06d' $((slot + 1)))"
+      slot=$((slot + 1))
+    done
+    cut -f1 "$list" | COPYFILE_DISABLE=1 tar -cf - -C "$dir/footage" -T - | pi_root restore.sh snap-fill
     pi_root restore.sh snap-commit "$slot" < "$list"
-    echo "$snap" >> "$state/restore-done.txt"
+    echo "$snap" >> "$done_file"
     log "Rebuilt $snap as $(printf 'snap-%06d' "$slot"): $files clips in $((SECONDS - start))s"
-  done 3< "$state/restore-slots.tsv"
+  done 3< "$state/restore-snaps.txt"
 
   for name in music lightshow boombox; do
-    if [ ! -d "$dir/media/$name" ] || grep -qxF "media $name" "$state/restore-done.txt"; then
+    if [ ! -d "$dir/media/$name" ] || grep -qxF "media $name" "$done_file"; then
       continue
     fi
-    tar -cf - -C "$dir/media/$name" . | pi_root media.sh unpack "$name"
-    echo "media $name" >> "$state/restore-done.txt"
+    COPYFILE_DISABLE=1 tar -cf - -C "$dir/media/$name" . | pi_root media.sh unpack "$name"
+    echo "media $name" >> "$done_file"
     log "Restored ${name}_disk.bin contents"
   done
 
-  if ! grep -qxF "cam" "$state/restore-done.txt"; then
-    car_list=$state/car-clips.txt
-    { event_paths "$manifest"; recent_last_minutes "$manifest" 60; } > "$car_list"
-    car_bytes=$(awk -F'\t' 'NR == FNR { want[$0] = 1; next } $1 in want { total += $2 } END { printf "%d", total }' "$car_list" "$manifest")
+  if ! grep -qxF "cam" "$done_file"; then
     log "Copying $(wc -l < "$car_list" | tr -d ' ') event and recent clips into the cam disk for the car..."
-    tar -cf - -C "$dir/footage" -T "$car_list" | pi_root restore.sh cam-fill "$car_bytes"
-    echo "cam" >> "$state/restore-done.txt"
+    COPYFILE_DISABLE=1 tar -cf - -C "$dir/footage" -T "$car_list" | pi_root restore.sh cam-fill "$car_bytes"
+    echo "cam" >> "$done_file"
   fi
   log "Restore complete. Run ./migrate finish $HOST next."
 }

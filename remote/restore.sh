@@ -13,6 +13,12 @@ require_sentryusb
 snapshots=/backingfiles/snapshots
 stage=/tmp/teslausb-migrate-stage
 
+# Usage: release_loop LOOP. Unmounts the stage if it's mounted, then detaches the loop device.
+release_loop() {
+  unmount_image "$stage" || true
+  losetup -d "$1" 2> /dev/null || true
+}
+
 snap_name() {
   printf 'snap-%06d' "$1"
 }
@@ -25,7 +31,8 @@ case ${1:?step} in
         echo "" > "$udc"
       fi
     done
-    highest=$(find "$snapshots" -mindepth 1 -maxdepth 1 -name 'snap-*' -printf '%f\n' | sed 's/^snap-//' | sort -n | tail -1)
+    # A missing directory or non-numeric snap-* names don't count.
+    highest=$(find "$snapshots" -mindepth 1 -maxdepth 1 -name 'snap-*' -printf '%f\n' 2> /dev/null | sed -n 's/^snap-\([0-9][0-9]*\)$/\1/p' | sort -n | tail -1 || true)
     echo "highest=$((10#${highest:-0}))"
     echo "free_kb=$(df -k --output=avail /backingfiles | tail -1 | tr -d ' ')"
     ;;
@@ -33,31 +40,45 @@ case ${1:?step} in
     dir=$snapshots/$(snap_name "$2")
     unmount_image "$stage"
     # Never look up /tmp/snapshots/<snap> here: Sentry USB's autofs map releases a snapshot whose image is missing.
+    if [ -e "$dir" ] && [ ! -e "$dir/.teslausb-migrate" ]; then
+      echo "error: $(snap_name "$2") exists and wasn't created by teslausb-to-sentryusb" >&2
+      exit 3
+    fi
     rm -rf "$dir"
     mkdir -p "$dir"
+    # The marker stays, so snapshots we made remain identifiable.
+    touch "$dir/.teslausb-migrate"
     truncate -s "${3}M" "$dir/snap.bin"
     echo 'start=2048, type=7' | sfdisk -q "$dir/snap.bin"
     loop=$(losetup -P --show -f "$dir/snap.bin")
+    trap 'release_loop "$loop"' EXIT
+    # The p1 node can appear late.
+    udevadm settle || true
     mkfs.exfat -L CAM "${loop}p1" > /dev/null
     mkdir -p "$stage"
     mount -t exfat -o rw,umask=000,time_offset=-420 "${loop}p1" "$stage"
     mkdir -p "$stage/TeslaCam"
+    # The stage stays mounted for snap-fill.
+    trap - EXIT
     ;;
   snap-fill)
+    mountpoint -q "$stage" || die "nothing is mounted at $stage"
     tar -xf - -C "$stage/TeslaCam" --no-same-owner --no-same-permissions
     ;;
   snap-commit)
     name=$(snap_name "$2")
     dir=$snapshots/$name
+    loop=$(findmnt -n -o SOURCE "$stage") || die "nothing is mounted at $stage"
+    trap 'release_loop "${loop%p1}"' EXIT
     actual=$(cd "$stage/TeslaCam" && find . -type f -printf '%P\t%s\n' | LC_ALL=C sort)
     expected=$(LC_ALL=C sort)
     [ "$expected" = "$actual" ] || die "$name doesn't match the backup"
     find "$stage" -type f -printf '%s %P\n' > "$dir/snap.bin.toc_"
-    loop=$(findmnt -n -o SOURCE "$stage")
     sync
     umount "$stage"
     fsck.exfat -n "$loop" > /dev/null
     losetup -d "${loop%p1}"
+    trap - EXIT
     ln -sfn "/tmp/snapshots/$name" "$dir/mnt"
     # The TOC goes last. Sentry USB only treats a snapshot with a TOC as committed.
     mv "$dir/snap.bin.toc_" "$dir/snap.bin.toc"
@@ -72,6 +93,12 @@ case ${1:?step} in
     ;;
   end)
     unmount_image "$stage"
+    # Detach loop devices left behind by a failed run.
+    { losetup -l -n -O NAME,BACK-FILE || true; } | while read -r name backing; do
+      case $backing in
+        /backingfiles/snapshots/*) losetup -d "$name" || true ;;
+      esac
+    done
     systemctl start sentryusb-archive.service
     ;;
 esac
