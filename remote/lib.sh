@@ -14,8 +14,9 @@ die() {
   exit 1
 }
 
+# Sentry USB writes this marker when its setup wizard finishes.
 is_sentryusb() {
-  [ -d /opt/sentryusb ]
+  [ -e /sentryusb/SENTRYUSB_SETUP_FINISHED ] || [ -e /boot/firmware/SENTRYUSB_SETUP_FINISHED ] || [ -e /boot/SENTRYUSB_SETUP_FINISHED ]
 }
 
 # Prints the path of the teslausb config, or fails if there isn't one.
@@ -38,7 +39,8 @@ require_teslausb() {
 }
 
 require_sentryusb() {
-  is_sentryusb || die "this Pi doesn't run Sentry USB"
+  is_sentryusb || die "this Pi doesn't run Sentry USB, or its setup hasn't finished"
+  mountpoint -q /backingfiles || die "/backingfiles isn't mounted, Sentry USB setup hasn't finished"
 }
 
 # Usage: mount_image IMAGE DIR OPTIONS. Mounts partition 1 of a disk image.

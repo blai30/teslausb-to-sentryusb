@@ -3,10 +3,11 @@
 setup() {
   . "$BATS_TEST_DIRNAME/../lib/common.sh"
   mkdir "$BATS_TEST_TMPDIR/bin"
-  # Fake ssh records each argument on its own line.
+  # Fake ssh records each argument on its own line and prints FAKE_ROLE for the role check.
   cat > "$BATS_TEST_TMPDIR/bin/ssh" <<FAKE
 #!/bin/bash
 printf '%s\n' "\$@" > "$BATS_TEST_TMPDIR/ssh.args"
+if [ -n "\${FAKE_ROLE:-}" ]; then echo "\$FAKE_ROLE"; fi
 FAKE
   chmod +x "$BATS_TEST_TMPDIR/bin/ssh"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
@@ -55,4 +56,25 @@ last_ssh_arg() {
   ROOT_INSTALLED=0
   release_root
   [ ! -e "$BATS_TEST_TMPDIR/ssh.args" ]
+}
+
+@test "connect refuses restore and finish until Sentry USB setup has finished" {
+  export FAKE_ROLE=unfinished
+  run connect sentryusb
+  [ "$status" -eq 1 ]
+  [[ $output == *"setup on pi@example hasn't finished"* ]]
+}
+
+@test "connect refuses a teslausb command on a finished Sentry USB Pi" {
+  export FAKE_ROLE=sentryusb
+  run connect teslausb
+  [ "$status" -eq 1 ]
+  [[ $output == *"already running Sentry USB"* ]]
+}
+
+@test "connect refuses a Sentry USB command on a teslausb Pi" {
+  export FAKE_ROLE=other
+  run connect sentryusb
+  [ "$status" -eq 1 ]
+  [[ $output == *"isn't running Sentry USB"* ]]
 }

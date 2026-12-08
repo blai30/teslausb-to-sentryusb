@@ -83,8 +83,18 @@ release_root() {
 # Usage: connect teslausb|sentryusb
 connect() {
   local want=$1 role
-  role=$(pi 'if [ -d /opt/sentryusb ]; then echo sentryusb; else echo other; fi') \
+  # Sentry USB writes SENTRYUSB_SETUP_FINISHED when its setup wizard finishes.
+  role=$(pi 'if [ -e /sentryusb/SENTRYUSB_SETUP_FINISHED ] || [ -e /boot/firmware/SENTRYUSB_SETUP_FINISHED ] || [ -e /boot/SENTRYUSB_SETUP_FINISHED ]; then
+      echo sentryusb
+    elif [ -d /opt/sentryusb ]; then
+      echo unfinished
+    else
+      echo other
+    fi') \
     || die "can't ssh to $HOST (pass -i KEY or set it up in ~/.ssh/config)"
+  if [ "$want" = sentryusb ] && [ "$role" = unfinished ]; then
+    die "Sentry USB setup on $HOST hasn't finished. Wait for the setup wizard to finish, then try again."
+  fi
   if [ "$want" = sentryusb ] && [ "$role" != sentryusb ]; then
     die "$HOST isn't running Sentry USB. Run this command against the new Sentry USB Pi."
   fi
