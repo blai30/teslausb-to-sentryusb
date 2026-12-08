@@ -98,7 +98,7 @@ connect() {
   if [ "$want" = sentryusb ] && [ "$role" != sentryusb ]; then
     die "$HOST isn't running Sentry USB. Run this command against the new Sentry USB Pi."
   fi
-  if [ "$want" = teslausb ] && [ "$role" = sentryusb ]; then
+  if [ "$want" = teslausb ] && [ "$role" != other ]; then
     die "$HOST is already running Sentry USB. Run this command against the teslausb Pi."
   fi
   # A no-op until ensure_root installs the sudo rule.

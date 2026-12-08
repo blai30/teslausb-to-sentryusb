@@ -71,7 +71,8 @@ if [ "$owing" -gt 0 ]; then
   log "Linking $owing snapshots (a few minutes each on large drives)..."
 fi
 while [ "$owing" -gt 0 ] && [ "$tries" -gt 0 ]; do
-  /opt/sentryusb/sentryusb-current snapshot make > /dev/null || log "warning: Sentry USB's snapshot run failed"
+  # The cam disk needs no fsck per pass. archiveloop passes nofsck the same way.
+  /opt/sentryusb/sentryusb-current snapshot make nofsck > /dev/null || log "warning: Sentry USB's snapshot run failed"
   tries=$((tries - 1))
   left=$(owing_count)
   [ "$left" -lt "$owing" ] || break
@@ -99,7 +100,7 @@ if [ "$missing" -gt 0 ]; then
   LC_ALL=C comm -23 "$expected" "$linked" | head -10 || true
 fi
 pending=$(snapshots_with snap.bin.relink_pending)
-if [ -n "$pending" ]; then
+if [ "$missing" -gt 0 ] && [ -n "$pending" ]; then
   echo "Snapshots that still owe links:"
   echo "$pending"
   echo "Sentry USB retries them on its next snapshots. You can also reboot the Pi and run finish again."
