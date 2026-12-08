@@ -10,7 +10,11 @@ case ${1:?conf or shutdown} in
     cat "$(teslausb_conf)"
     ;;
   shutdown)
-    systemctl stop teslausb.service 2> /dev/null || true
+    if ! systemctl stop teslausb.service; then
+      log "warning: couldn't stop teslausb.service, killing archiveloop instead"
+      # Older setups start archiveloop from rc.local instead of a unit.
+      pkill -f archiveloop || true
+    fi
     sync
     systemctl poweroff --no-block
     ;;
