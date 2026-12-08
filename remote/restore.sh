@@ -40,9 +40,10 @@ case ${1:?step} in
     dir=$snapshots/$(snap_name "$2")
     unmount_image "$stage"
     # Never look up /tmp/snapshots/<snap> here: Sentry USB's autofs map releases a snapshot whose image is missing.
-    if [ -e "$dir" ] && [ ! -e "$dir/.teslausb-migrate" ]; then
-      echo "error: $(snap_name "$2") exists and wasn't created by teslausb-to-sentryusb" >&2
-      exit 3
+    # Status 75 means the slot isn't ours to reuse. A committed snapshot is never deleted by a rerun, so if a commit succeeded but the local done record didn't, the next slot gets a duplicate.
+    if [ -e "$dir" ] && { [ ! -e "$dir/.teslausb-migrate" ] || [ -e "$dir/snap.bin.toc" ]; }; then
+      echo "error: $(snap_name "$2") exists and wasn't created by teslausb-to-sentryusb, or is already committed" >&2
+      exit 75
     fi
     rm -rf "$dir"
     mkdir -p "$dir"

@@ -23,11 +23,11 @@ cmd_restore() {
   car_bytes=0
   if ! grep -qxF "cam" "$done_file"; then
     { event_paths "$manifest"; recent_last_minutes "$manifest" 60; } > "$car_list"
-    car_bytes=$(awk -F'	' 'FILENAME == ARGV[1] { want[$0] = 1; next } $1 in want { total += $2 } END { printf "%d", total }' "$car_list" "$manifest")
+    car_bytes=$(awk -F'\t' 'FILENAME == ARGV[1] { want[$0] = 1; next } $1 in want { total += $2 } END { printf "%d", total }' "$car_list" "$manifest")
   fi
 
   # Only the work that's left counts: unfinished snapshots, media, and the car clips, plus a 1 GiB margin.
-  need_kb=$(awk -F'	' -v extra="$car_bytes" 'FILENAME == ARGV[1] { finished[$0] = 1; next } !($3 in finished) { total += $2 + 131072 } END { printf "%d", (total + extra) / 1024 + 1048576 }' "$done_file" "$manifest")
+  need_kb=$(awk -F'\t' -v extra="$car_bytes" 'FILENAME == ARGV[1] { finished[$0] = 1; next } !($3 in finished) { total += $2 + 131072 } END { printf "%d", (total + extra) / 1024 + 1048576 }' "$done_file" "$manifest")
   for name in music lightshow boombox; do
     if [ -d "$dir/media/$name" ] && ! grep -qxF "media $name" "$done_file"; then
       media_kb=$(du -sk "$dir/media/$name" | cut -f1)
@@ -45,25 +45,24 @@ cmd_restore() {
       continue
     fi
     start=$SECONDS
-    awk -F'	' -v snap="$snap" '$3 == snap { print $1 "	" $2 }' "$manifest" | LC_ALL=C sort > "$list"
-    bytes=$(awk -F'	' '{ total += $2 } END { printf "%d", total }' "$list")
+    awk -F'\t' -v snap="$snap" '$3 == snap { print $1 "\t" $2 }' "$manifest" | LC_ALL=C sort > "$list"
+    bytes=$(awk -F'\t' '{ total += $2 } END { printf "%d", total }' "$list")
     files=$(wc -l < "$list" | tr -d ' ')
     mib=$(image_mib "$bytes" "$files")
-    slot=$(awk -F'	' -v snap="$snap" '$1 == snap { print $2 }' "$slots")
+    slot=$(awk -F'\t' -v snap="$snap" '$1 == snap { print $2 }' "$slots")
     if [ -z "$slot" ]; then
       # Sentry USB numbers its snapshots after the highest one, so go past both it and our own.
-      slot=$(awk -F'	' -v base="$highest" '$2 > base { base = $2 } END { print base + 1 }' "$slots")
+      slot=$(awk -F'\t' -v base="$highest" '$2 > base { base = $2 } END { print base + 1 }' "$slots")
     fi
     attempt=0
     while true; do
       # Record the slot before snap-begin so a rerun after a crash reuses it.
-      { awk -F'	' -v snap="$snap" '$1 != snap' "$slots"; printf '%s	%d
-' "$snap" "$slot"; } > "$slots.tmp"
+      { awk -F'\t' -v snap="$snap" '$1 != snap' "$slots"; printf '%s\t%d\n' "$snap" "$slot"; } > "$slots.tmp"
       mv "$slots.tmp" "$slots"
       status=0
       pi_root restore.sh snap-begin "$slot" "$mib" < /dev/null || status=$?
       [ "$status" -ne 0 ] || break
-      [ "$status" -eq 3 ] || die "snap-begin failed for $snap with status $status"
+      [ "$status" -eq 75 ] || die "snap-begin failed for $snap with status $status"
       attempt=$((attempt + 1))
       [ "$attempt" -le 5 ] || die "couldn't find a free snapshot slot for $snap after 5 tries"
       log "$(printf 'snap-%06d' "$slot") belongs to Sentry USB, trying $(printf 'snap-%06d' $((slot + 1)))"

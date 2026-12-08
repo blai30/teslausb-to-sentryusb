@@ -49,7 +49,7 @@ stub_pi_root() {
     "restore.sh start") printf 'highest=%s\nfree_kb=%s\n' "$pi_highest" "$pi_free_kb" ;;
     "restore.sh snap-begin")
       if [ "$3" = "$refused_slot" ]; then
-        return 3
+        return 75
       fi
       ;;
     "restore.sh snap-fill")
@@ -157,15 +157,12 @@ expected_list() {
 }
 
 @test "a never begun snapshot gets a slot after the current highest" {
-  printf 'snap-000003	220
-' > "$dir/state/restore-slots.tsv"
+  printf 'snap-000003\t220\n' > "$dir/state/restore-slots.tsv"
   pi_highest=300
   cmd_restore "$dir"
   grep -q '^restore.sh snap-begin 220 ' "$calls"
   grep -q '^restore.sh snap-begin 301 ' "$calls"
-  [ "$(printf 'snap-000003	220
-snap-000007	301
-')" = "$(cat "$dir/state/restore-slots.tsv")" ]
+  [ "$(printf 'snap-000003\t220\nsnap-000007\t301\n')" = "$(cat "$dir/state/restore-slots.tsv")" ]
 }
 
 @test "a slot that belongs to Sentry USB moves the snapshot to the next one" {
@@ -174,9 +171,7 @@ snap-000007	301
   grep -q '^restore.sh snap-begin 220 ' "$calls"
   grep -q '^restore.sh snap-begin 221 ' "$calls"
   grep -q '^restore.sh snap-begin 222 ' "$calls"
-  [ "$(printf 'snap-000003	221
-snap-000007	222
-')" = "$(cat "$dir/state/restore-slots.tsv")" ]
+  [ "$(printf 'snap-000003\t221\nsnap-000007\t222\n')" = "$(cat "$dir/state/restore-slots.tsv")" ]
   [ -s "$BATS_TEST_TMPDIR/commit-221" ]
 }
 
@@ -194,21 +189,22 @@ pi_root() {
     "restore.sh start") printf 'highest=1\nfree_kb=999999999\n' ;;
     "restore.sh snap-begin")
       if [ "$3" = "$refused_slot" ]; then
-        return 3
+        return 75
       fi
       ;;
     "restore.sh snap-fill")
       tar -tf - | LC_ALL=C sort > "$BATS_TEST_TMPDIR/fill-$(grep -c '^restore.sh snap-fill' "$calls")"
       ;;
     "restore.sh snap-commit") return 1 ;;
-    "restore.sh snap-fill") cat > /dev/null ;;
   esac
 }
 trap run_exit_hooks EXIT
 cmd_restore "$dir"
 SCRIPT
-  run env ROOT="$BATS_TEST_DIRNAME/.." calls="$calls" dir="$dir" bash "$BATS_TEST_TMPDIR/failing.sh"
+  run env ROOT="$BATS_TEST_DIRNAME/.." calls="$calls" dir="$dir" refused_slot= BATS_TEST_TMPDIR="$BATS_TEST_TMPDIR" bash "$BATS_TEST_TMPDIR/failing.sh"
   [ "$status" -ne 0 ]
+  # The failure must come from the commit, not an earlier step.
+  grep -q '^restore.sh snap-commit ' "$calls"
   [ "$(tail -1 "$calls")" = "restore.sh end" ]
   [ "$(grep -c '^restore.sh snap-begin 3' "$calls" || true)" -eq 0 ]
   [ "$(grep -cxF "snap-000003" "$dir/state/restore-done.txt" || true)" -eq 0 ]
